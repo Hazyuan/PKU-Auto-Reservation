@@ -17,7 +17,7 @@ bark: null
 auto: false
 
 # 显式真实提交安全闸。只有逐项核对私密配置并准备正式运行时才改为 true。
-# --validate-only 和 --check-login 不要求开启；--run 必须为 true。
+# --check-login 不要求开启；严格 --validate-only 和正式 --run 都必须为 true。
 confirm_real_submission: false
 
 # secret：本地计算手机令牌；shortcut：接收短信转发。
