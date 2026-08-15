@@ -18,7 +18,35 @@ import requests
 from loguru import logger
 
 
+class ApiResponseError(RuntimeError):
+    """A remote API rejected an operation; only safe code/message fields are kept."""
+
+
+def _require_success(payload, operation: str):
+    if isinstance(payload, dict) and payload.get("success") is True:
+        return payload
+
+    code = None
+    message = None
+    if isinstance(payload, dict):
+        errors = payload.get("errors")
+        if isinstance(errors, dict):
+            code = errors.get("code")
+            message = errors.get("msg")
+        code = code if code is not None else payload.get("code")
+        message = message if message is not None else payload.get("msg")
+
+    safe_parts = [f"{operation} failed"]
+    if code is not None:
+        safe_parts.append(f"code={code}")
+    if message:
+        safe_parts.append(f"msg={message}")
+    raise ApiResponseError("; ".join(safe_parts))
+
+
 class Session(requests.Session):
+    DEFAULT_TIMEOUT_SECONDS = 30
+
     def __init__(self, config, notifier=None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._config = config
@@ -40,7 +68,8 @@ class Session(requests.Session):
         )
         self._base_url = "https://simso.pku.edu.cn/ssapi/"
 
-        assert self._config["mode"] in ["燕园", "新燕园", "燕东新园"], "Invalid mode"
+        if self._config["mode"] not in ["燕园", "新燕园", "燕东新园"]:
+            raise ValueError("Invalid mode")
         if self._config["mode"] == "燕园":
             self._base_url += "stuaffair/epiVisitorAppt"
         elif self._config["mode"] == "新燕园":
@@ -74,12 +103,14 @@ class Session(requests.Session):
 
     def get(self, url, *args, **kwargs):
         """重写 get 方法，验证状态码，转化为 json"""
+        kwargs.setdefault("timeout", self.DEFAULT_TIMEOUT_SECONDS)
         res = super().get(url, *args, **kwargs)
         res.raise_for_status()
         return res
 
     def post(self, url, *args, **kwargs):
         """重写 post 方法，验证状态码，转化为 json"""
+        kwargs.setdefault("timeout", self.DEFAULT_TIMEOUT_SECONDS)
         res = super().post(url, *args, **kwargs)
         res.raise_for_status()
 
@@ -92,7 +123,7 @@ class Session(requests.Session):
         otp_code = self._get_login_otp_code()
 
         # IAAA 登录
-        json = self.post(
+        response_data = self.post(
             "https://iaaa.pku.edu.cn/iaaa/oauthlogin.do",
             data={
                 "userName": self._config["username"],
@@ -105,12 +136,12 @@ class Session(requests.Session):
                 "remTrustChk": "false",
             },
         ).json()
-        assert json["success"], json
+        _require_success(response_data, "IAAA login")
 
         # 门户 token 验证
         self.get(
             "https://portal.pku.edu.cn/portal2017/ssoLogin.do",
-            params={"_rand": random.random(), "token": json["token"]},
+            params={"_rand": random.random(), "token": response_data["token"]},
         )
 
         # 学生出入校重定向
@@ -121,11 +152,11 @@ class Session(requests.Session):
         token = redir["token"][0]
 
         # 登录学生出入校
-        json = self.get(
+        response_data = self.get(
             "https://simso.pku.edu.cn/ssapi/simsoLogin", params={"token": token}
         ).json()
-        assert json["success"], json
-        sid = json["sid"]
+        _require_success(response_data, "simso login")
+        sid = response_data["sid"]
 
         # 设置请求参数
         self.params["sid"] = sid
@@ -167,7 +198,7 @@ class Session(requests.Session):
             "timestamp": 1723230066512
         }
         """
-        json = self.get(
+        response_data = self.get(
             f"{self._base_url}/checkSqrq",
             params={
                 "sid": self.params["sid"],
@@ -175,8 +206,8 @@ class Session(requests.Session):
                 "sqrq": self._config["yyrq"],
             },
         ).json()
-        assert json["success"], json["msg"]
-        return json
+        _require_success(response_data, "check reservation date")
+        return response_data
 
     def save_request(self, appointment):
         # 检查是否可申请
@@ -222,7 +253,7 @@ class Session(requests.Session):
             params={"sid": self.params["sid"], "_sk": self.params["_sk"]},
             json=template,
         ).json()
-        assert res["success"], res["msg"]
+        _require_success(res, "save reservation")
 
         return res["row"]
 
@@ -244,14 +275,6 @@ class Session(requests.Session):
           "timestamp": 1704038401001
         }
         """
-        # 获取学号特定的验证码文件路径
-        student_id = self._config["username"]
-        code_file = f"{student_id}.txt"
-
-        # 清空学号特定的验证码文件
-        with open(code_file, "w") as f:
-            f.write("")
-
         res = self.get(
             f"{self._base_url}/sendEcyzCode",
             params={
@@ -260,7 +283,7 @@ class Session(requests.Session):
                 "sqxxid": sqxxid,
             },
         ).json()
-        assert res["success"], res["msg"]
+        _require_success(res, "request verification code")
         return
 
     def submit_request(self, appointment) -> bool:
@@ -274,11 +297,17 @@ class Session(requests.Session):
             code = totp.now()
         # 基于捷径的 totp 获取
         else:
+            # shortcut 自动模式先清空旧文件，避免把上一次短信当成本次验证码。
+            # secret 和手动模式不需要创建含学号的临时文件。
+            code_file = f"{student_id}.txt"
+            if self._config["auto"]:
+                with open(code_file, "w") as f:
+                    f.write("")
+
             self.request_2fa_code(sqxxid)
 
             # 自动获取 2FA code
             if self._config["auto"]:
-                code_file = f"{student_id}.txt"
                 # 不断尝试获取学号特定的验证码文件内容，如果为空则等待 1s
                 code = ""
                 for i in range(60):  # 增加等待时间到60秒以支持多学生验证
@@ -334,10 +363,8 @@ class Session(requests.Session):
                 "code": code,
             },
         ).json()
-        assert res["success"], res["msg"]
-        logger.success(f"Succeed: {appointment['byyrxm']}")
-        if self._notifier:
-            self._notifier.send(f"Succeed: {appointment['byyrxm']}")
+        _require_success(res, "submit reservation")
+        logger.success("Visitor reservation submitted")
         return
 
     def submit_all(self):
@@ -361,7 +388,7 @@ class BarkNotifier:
 
     def send(self, body):
         if self._token:
-            requests.post(
+            response = requests.post(
                 f"https://api.day.app/{self._token}",
                 data={
                     "title": "PKU-Auto-Reservation",
@@ -369,6 +396,8 @@ class BarkNotifier:
                     "icon": "https://cdn.arthals.ink/pku.jpg",
                     "level": "timeSensitive",
                 },
+                timeout=10,
             )
+            response.raise_for_status()
         else:
             print(f"Notification: {body}")

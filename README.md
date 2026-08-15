@@ -7,7 +7,7 @@
 ## ✨ 功能
 
 -   🤖 全自动/半自动预约入校申请，支持无额外服务器部署
--   👥 支持多个学生账号同时预约不同日期
+-   👥 支持一条任务配置多位访客，也支持多条独立预约任务
 -   📅 智能调度：超过三天提前预约，不足三天立即执行
 -   ⏰ 自动定时提交申请，再无需上演速度与激情
 -   📢 Bark 通知，支持每个学生独立的通知配置
@@ -33,29 +33,46 @@
     chmod 600 "$HOME/.config/pku-auto-reservation/config.yaml"
     ```
 
-3. 只编辑私密副本。不要把真实学号、密码、TOTP secret、Bark key、手机号、证件号或访客信息写回仓库。
+3. 只编辑私密副本。不要把真实学号、密码、TOTP secret、Bark key、手机号、证件号或访客信息写回仓库。多人配置和完整字段见 [macOS 多人配置与启动](./docs/MACOS_GUIDE.md)。
 
-4. 如确有需要，可在账号本人授权后只做一次登录检查：
+4. 先做一次纯本地配置预检：
 
     ```bash
-    uv run --locked python main.py \
-      -f "$HOME/.config/pku-auto-reservation/config.yaml" \
+    uv run --offline --locked python main.py \
+      --config "$HOME/.config/pku-auto-reservation/config.yaml" \
+      --validate-only
+    ```
+
+   该路径不会创建网络会话、登录、发送 Bark 或预约，并按正式运行标准检查非空任务、未来/当天日期与 `confirm_real_submission: true`。
+
+5. 如确有需要，可在账号本人授权后只做一次登录检查：
+
+    ```bash
+    uv run --offline --locked --no-sync python main.py \
+      --config "$HOME/.config/pku-auto-reservation/config.yaml" \
       --check-login
     ```
 
-   该命令会真实联网并消耗当前手机令牌，但不会保存或提交预约。不要循环、并发或反复探测。
+   该命令会用真实 `totp_secret` 即时生成 OTP，完整验证登录链，但不会保存或提交预约。成功一次后无需在正式启动前重复；不要循环、并发或反复探测。
 
-5. 只有在逐项核对真实预约信息后，才运行正式任务：
+6. 只有在逐项核对真实预约信息后，才运行正式任务：
 
     ```bash
-    uv run --locked python main.py \
-      -f "$HOME/.config/pku-auto-reservation/config.yaml"
+    caffeinate -is uv run --offline --locked --no-sync python main.py \
+      --config "$HOME/.config/pku-auto-reservation/config.yaml" \
+      --run
     ```
 
-程序支持以下命令行参数：
+   私密配置还必须显式设置 `confirm_real_submission: true`；它表示你已逐项核对并授权正式写入。程序会拒绝同一配置的第二个实例。`caffeinate -is` 可防开盖闲置睡眠；普通合盖仍会让任务暂停。
 
--   `-f <config_file>` 或 `--config <config_file>`：指定配置文件路径（默认：`config.yaml`）
+程序要求显式选择一个动作：
+
+-   `-f <config_file>` 或 `--config <config_file>`：指定仓库外的私密配置文件
+-   `--validate-only`：纯本地配置预检，零业务网络请求
 -   `--check-login`：只执行一次登录链检查并立即退出，不安排或提交预约
+-   `--run`：正式调度和预约，会产生真实写操作
+
+不提供动作时只打印帮助并退出，不会预约。
 
 示例：
 
@@ -63,14 +80,23 @@
 # 纯离线回归，不需要真实配置
 uv run --offline --locked python -m unittest discover -s tests -v
 
+# 私密配置预检（不登录、不预约）
+uv run --offline --locked python main.py \
+  --config /ABSOLUTE/PRIVATE/config.yaml \
+  --validate-only
+
 # 单次真实登录检查（会联网，但不预约）
-uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml --check-login
+uv run --offline --locked python main.py \
+  --config /ABSOLUTE/PRIVATE/config.yaml \
+  --check-login
 
 # 正式运行（会产生真实预约写操作）
-uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
+uv run --offline --locked python main.py \
+  --config /ABSOLUTE/PRIVATE/config.yaml \
+  --run
 ```
 
-这使得你可以为不同学生创建单独的私密配置文件。不要为同一账号或同一预约并行启动多个进程。
+`--offline` 只阻止 uv 下载依赖，不会阻止正式程序访问北大接口。不同学生可以使用不同的仓库外私密配置；不要为同一账号或同一预约并行启动多个进程。
 
 ## ⚙️ 配置说明
 
@@ -87,6 +113,7 @@ uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
 -   `phone`: 学生手机号
 -   `bark`: （可选）Bark 通知 key
 -   `auto`: 是否全自动化，true 为全自动，false 为半自动需要手动输入验证码
+-   `confirm_real_submission`: 正式提交安全闸；模板默认 false，只有核对全部信息后才在私密配置中改为 true
 -   `totp_mode`: TOTP 验证模式，可选 `secret`（基于 TOTP 的验证码获取）和 `shortcut`（基于短信转发的验证码获取）
 -   `totp_secret`: TOTP 密钥，当 `totp_mode` 为 `secret` 时需要配置此项，参见下文
 
@@ -107,6 +134,8 @@ uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
     -   `id`: 身份证号
     -   `phone`: 手机号
 
+同一条 `appointment` 下填写多位 `visitors` 时，程序只登录一次，但会按顺序为每个人独立执行保存、验证和提交，不是一次批量事务。前一位成功、后一位失败不会回滚；遇到这种情况先在官方页面/App 逐人核对，禁止直接重跑。可复制的双人和多任务示例见 [docs/MACOS_GUIDE.md](./docs/MACOS_GUIDE.md)。
+
 ## 🔄 调度逻辑
 
 程序会自动为每个预约计算最佳执行时间：
@@ -114,6 +143,7 @@ uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
 -   **超过 3 天的预约**：在预约日期前 3 天的 8:00:01 自动执行
 -   **不足 3 天的预约**：立即执行
 -   **多个预约任务**：按配置中的顺序串行处理，避免同一预约者的并发冲突
+-   **同日多个任务**：每条任务使用独立调度标签，仍按配置顺序执行
 
 ## 👥 多学生支持
 
@@ -124,11 +154,15 @@ uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
     - `student1.yaml`：只包含学生 1 的信息和预约
     - `student2.yaml`：只包含学生 2 的信息和预约
 
-2. **分别运行多个进程**：
+2. **分别运行多个进程**（每个配置仍受自己的单实例锁保护）：
     ```bash
-    uv run main.py -f student1.yaml
-    uv run main.py -f student2.yaml
+    uv run --offline --locked python main.py \
+      --config "$HOME/.config/pku-auto-reservation/student1.yaml" --run
+    uv run --offline --locked python main.py \
+      --config "$HOME/.config/pku-auto-reservation/student2.yaml" --run
     ```
+
+不要把 `student1.yaml`、`student2.yaml` 放进仓库，也不要为同一学生同时启动两个配置。
 
 ## 📢 通知功能
 
@@ -258,9 +292,12 @@ uv lock --check
 git diff --check
 ```
 
-测试覆盖 `otpCode` 字段、secret/shortcut 登录分支、缺失 secret 的联网前失败、六位码前导零、半自动模式变量，以及配置模板的安全默认值。
+当前 28 项离线测试覆盖 `otpCode` 字段、secret/shortcut 登录分支、六位码前导零、
+多人配置预检、重复访客拒绝、同配置单实例锁、同日任务独立标签、失败退出码、
+通知失败隔离，以及配置模板的安全默认值。
 
 - 另一位 Agent 的完整复现、安全联网分层、页面与接口映射：[docs/AGENT_HANDOFF.md](./docs/AGENT_HANDOFF.md)
+- macOS 多人配置、完整启动流程与合盖限制：[docs/MACOS_GUIDE.md](./docs/MACOS_GUIDE.md)
 - 凭据、PII、日志与泄漏响应规则：[SECURITY.md](./SECURITY.md)
 
 ## ⚠️ 免责说明

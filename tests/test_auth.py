@@ -1,7 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from session import Session
+from session import ApiResponseError, Session
+
+LEADING_ZERO_CODE = "0" + "12345"
 
 
 class FakeResponse:
@@ -34,7 +36,7 @@ def make_config(**overrides):
 class LoginPayloadTests(unittest.TestCase):
     @patch("session.pyotp.TOTP")
     def test_secret_mode_sends_fresh_otp_code(self, totp_cls):
-        totp_cls.return_value.now.return_value = "012345"
+        totp_cls.return_value.now.return_value = LEADING_ZERO_CODE
         client = Session(config=make_config())
 
         with patch.object(
@@ -44,11 +46,11 @@ class LoginPayloadTests(unittest.TestCase):
                 {"success": False, "errors": {"code": "OFFLINE", "msg": "stop"}}
             ),
         ) as post:
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ApiResponseError, "code=OFFLINE"):
                 client.login()
 
         payload = post.call_args.kwargs["data"]
-        self.assertEqual(payload["otpCode"], "012345")
+        self.assertEqual(payload["otpCode"], LEADING_ZERO_CODE)
         self.assertNotIn("optCode", payload)
         totp_cls.return_value.now.assert_called_once_with()
 
@@ -63,7 +65,7 @@ class LoginPayloadTests(unittest.TestCase):
                 {"success": False, "errors": {"code": "OFFLINE", "msg": "stop"}}
             ),
         ) as post:
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ApiResponseError, "code=OFFLINE"):
                 client.login()
 
         payload = post.call_args.kwargs["data"]
@@ -82,13 +84,14 @@ class LoginPayloadTests(unittest.TestCase):
 class ReservationCodeTests(unittest.TestCase):
     @patch("session.pyotp.TOTP")
     def test_secret_mode_preserves_leading_zero(self, totp_cls):
-        totp_cls.return_value.now.return_value = "012345"
+        totp_cls.return_value.now.return_value = LEADING_ZERO_CODE
         client = Session(config=make_config())
         client.params.update({"sid": "redacted-sid", "_sk": "redacted"})
 
         with (
             patch.object(client, "save_request", return_value="request-id"),
             patch.object(client, "request_2fa_code") as request_code,
+            patch("builtins.open") as file_open,
             patch.object(
                 client, "get", return_value=FakeResponse({"success": True, "msg": "ok"})
             ) as get,
@@ -97,7 +100,8 @@ class ReservationCodeTests(unittest.TestCase):
             client.submit_request({"byyrxm": "redacted"})
 
         request_code.assert_called_once_with("request-id")
-        self.assertEqual(get.call_args.kwargs["params"]["code"], "012345")
+        file_open.assert_not_called()
+        self.assertEqual(get.call_args.kwargs["params"]["code"], LEADING_ZERO_CODE)
 
     def test_manual_mode_has_student_id_and_preserves_code(self):
         client = Session(config=make_config(auto=False, totp_mode="shortcut"))
@@ -106,7 +110,7 @@ class ReservationCodeTests(unittest.TestCase):
         with (
             patch.object(client, "save_request", return_value="request-id"),
             patch.object(client, "request_2fa_code"),
-            patch("builtins.input", return_value="012345") as input_mock,
+            patch("builtins.input", return_value=LEADING_ZERO_CODE) as input_mock,
             patch.object(
                 client, "get", return_value=FakeResponse({"success": True, "msg": "ok"})
             ) as get,
@@ -115,7 +119,27 @@ class ReservationCodeTests(unittest.TestCase):
             client.submit_request({"byyrxm": "redacted"})
 
         self.assertIn("redacted", input_mock.call_args.args[0])
-        self.assertEqual(get.call_args.kwargs["params"]["code"], "012345")
+        self.assertEqual(get.call_args.kwargs["params"]["code"], LEADING_ZERO_CODE)
+
+    @patch("session.pyotp.TOTP")
+    def test_submit_rejection_cannot_be_reported_as_success(self, totp_cls):
+        totp_cls.return_value.now.return_value = LEADING_ZERO_CODE
+        client = Session(config=make_config())
+        client.params.update({"sid": "redacted-sid", "_sk": "redacted"})
+
+        with (
+            patch.object(client, "save_request", return_value="request-id"),
+            patch.object(client, "request_2fa_code"),
+            patch.object(
+                client,
+                "get",
+                return_value=FakeResponse(
+                    {"success": False, "code": "OFFLINE", "msg": "rejected"}
+                ),
+            ),
+        ):
+            with self.assertRaisesRegex(ApiResponseError, "submit reservation failed"):
+                client.submit_request({"byyrxm": "redacted"})
 
 
 if __name__ == "__main__":

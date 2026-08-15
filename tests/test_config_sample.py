@@ -17,6 +17,7 @@ class ConfigSampleSafetyTests(unittest.TestCase):
     def test_sample_is_inert_by_default(self):
         self.assertEqual(self.config["appointments"], [])
         self.assertFalse(self.config["auto"])
+        self.assertFalse(self.config["confirm_real_submission"])
         self.assertIsNone(self.config["bark"])
         self.assertEqual(self.config["totp_secret"], "")
 

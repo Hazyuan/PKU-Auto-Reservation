@@ -28,7 +28,13 @@ chmod 600 "$HOME/.config/pku-auto-reservation/config.yaml"
 ```
 
 Fill only the private copy. The committed sample is intentionally inert: automatic
-mode is disabled, secrets are empty and the appointment list is empty.
+mode and real-submission confirmation are disabled, secrets are empty and the
+appointment list is empty. Formal `--run` refuses to go online unless
+`confirm_real_submission` is explicitly `true`.
+
+Formal runs place `reservation.log` and the single-instance lock beside this private
+configuration. Keep that whole directory private. The lock contains at most a local
+PID; it never contains credentials or visitor data.
 
 ## Safe debugging
 
@@ -38,19 +44,25 @@ Start with the mocked test suite. It does not require a real configuration:
 uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
-`--check-login` is not an offline test. It performs one real authentication flow,
+`--validate-only` is the zero-business-network configuration check. `--check-login`
+is not an offline test: it performs one real authentication flow,
 consumes a current TOTP in `secret` mode and may trigger account rate limits. It
 must only be run once with the account owner's explicit authorization.
 
-Normal `main.py` execution can call `saveSqxx`, `sendEcyzCode` and `submitSqxx`.
-There is currently no dry-run or idempotency guard. After a save or an ambiguous
-submit failure, inspect the official page/App before considering another run.
+Only explicit `--run` execution can call `saveSqxx`, `sendEcyzCode` and
+`submitSqxx`. A non-blocking lock rejects a second process using the same private
+configuration before authentication, but this is not a durable server-side
+idempotency guarantee. After a save or an ambiguous submit failure, inspect the
+official page/App before considering another run.
 
 ## Known hardening gaps
 
-- HTTP calls do not yet have consistent timeouts or a write-operation retry policy.
-- The scheduler has no durable idempotency key or process lock.
-- `reservation.log` and notification text can contain a student ID or visitor name.
+- HTTP calls use finite timeouts and no automatic write retry. A timeout after a
+  write still leaves the server-side result ambiguous and requires manual checking.
+- The scheduler has no durable idempotency key or official-record reconciliation;
+  the local process lock only prevents simultaneous runs of one config path.
+- `reservation.log` and notification text can contain a student ID or visitor name;
+  the log is therefore stored next to the private configuration with mode `0600`.
 - `server.py` is a development example: its fixed authorization value, broad
   listener, file naming, and OTP logging/response behavior are not suitable for an
   untrusted network.

@@ -10,8 +10,9 @@ The default workflow is offline. Do not read `~/.config/pku-auto-reservation`,
 Do not make an IAAA or reservation request unless the account owner explicitly
 authorizes that exact online action.
 
-Never use normal `main.py` execution as a smoke test: once a configured appointment
-is open, it can save and submit a real reservation.
+Never use `main.py --run` as a smoke test: once a configured appointment is open,
+it can save and submit a real reservation. Running `main.py` without an explicit
+action only prints usage and exits.
 
 ## Reproduce the environment
 
@@ -35,7 +36,8 @@ PYTHONDONTWRITEBYTECODE=1 \
 uv run --offline --locked python -m unittest discover -s tests -v
 
 uv run --offline --locked python -m py_compile \
-  main.py session.py server.py tests/test_auth.py tests/test_config_sample.py
+  main.py session.py server.py tests/test_auth.py tests/test_cli.py \
+  tests/test_config_sample.py
 
 uv lock --check
 git diff --check
@@ -49,6 +51,12 @@ The tests mock all HTTP used by the authentication/reservation cases. They verif
 - missing `totp_secret` fails before network access;
 - reservation codes remain strings so a leading zero is preserved;
 - manual mode has a defined student ID; and
+- notification failures do not turn a successful visitor submission into a retry;
+- pure validation creates no session, Bark notifier, log or lock;
+- insecure config files, malformed tasks and duplicate same-day visitors fail locally;
+- the same normalized config path cannot start a second online process;
+- same-day tasks receive unique indexed scheduler tags;
+- failures and interrupts propagate as non-zero exit codes; and
 - the committed YAML sample is inert and contains obvious placeholders.
 
 ## Root cause and authentication chain
@@ -90,7 +98,23 @@ Do not classify an endpoint as safe only from its HTTP method.
 The submitted form fields are `lxdh`, `yyrq`, `yyxm`, `yysj`, `yysy`, `byyrxm`,
 `byyrzjh` and `byyrlxdh`. Treat all identity/contact fields as sensitive.
 
-## Optional online layers
+## Validation and optional online layers
+
+### Layer 0.5: private-config validation
+
+This action is local and creates no `Session`, Bark notification or business-network
+request:
+
+```bash
+uv run --offline --locked python main.py \
+  --config "$HOME/.config/pku-auto-reservation/config.yaml" \
+  --validate-only
+```
+
+It applies the same readiness rules as formal `--run`: insecure file permissions,
+placeholders, malformed tasks, invalid mode/gate combinations, duplicate visitors,
+past dates, an empty task list or missing `confirm_real_submission: true` all fail
+before any online action.
 
 ### Layer 1: one login check
 
@@ -98,7 +122,7 @@ Only after explicit account-owner authorization:
 
 ```bash
 uv run --locked python main.py \
-  -f "$HOME/.config/pku-auto-reservation/config.yaml" \
+  --config "$HOME/.config/pku-auto-reservation/config.yaml" \
   --check-login
 ```
 
@@ -113,7 +137,8 @@ Normal execution is a production action, not a test:
 
 ```bash
 uv run --locked python main.py \
-  -f "$HOME/.config/pku-auto-reservation/config.yaml"
+  --config "$HOME/.config/pku-auto-reservation/config.yaml" \
+  --run
 ```
 
 Before authorizing it, verify that the account owner supplied one lawful appointment,
@@ -125,6 +150,10 @@ written. If `submitSqxx` was sent and the response is lost, record it as ambiguo
 In either case, inspect the official page/App before any further run. Never infer
 failure only from missing terminal output.
 
+The same normalized config path is protected by a POSIX non-blocking process lock,
+acquired before any online action. This prevents two simultaneous local instances;
+it does not prevent a later manual rerun or provide server-side idempotency.
+
 ## Private configuration
 
 Use `config-sample.yaml` only as a template. Copy it outside the repository, set
@@ -134,10 +163,12 @@ placeholders as if they worked.
 
 ## Known follow-up work
 
-1. Add explicit HTTP timeouts and zero automatic retries for write endpoints.
+1. Preserve finite HTTP timeouts and zero automatic retries for write endpoints;
+   add tests for ambiguous timeout reporting before changing either behavior.
 2. Add a dry-run that guarantees zero external requests.
-3. Add a process lock, durable idempotency key and explicit
-   `draft/submitted/ambiguous/confirmed` state model.
+3. Add a durable idempotency key, official-record reconciliation and explicit
+   `draft/submitted/ambiguous/confirmed` state model. A local process lock exists,
+   but it cannot resolve an ambiguous result after the process exits.
 4. Redact student IDs and visitor names from logs and notifications.
 5. Harden or replace `server.py` before exposing it outside localhost.
 6. Add mocked tests for full call order, partial multi-visitor success and ambiguous

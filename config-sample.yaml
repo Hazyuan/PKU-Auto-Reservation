@@ -16,6 +16,10 @@ bark: null
 # 只有在理解 README 和 docs/AGENT_HANDOFF.md 的风险后才改为 true。
 auto: false
 
+# 显式真实提交安全闸。只有逐项核对私密配置并准备正式运行时才改为 true。
+# --validate-only 和 --check-login 不要求开启；--run 必须为 true。
+confirm_real_submission: false
+
 # secret：本地计算手机令牌；shortcut：接收短信转发。
 # totp_secret 等同于手机令牌种子，必须只保存在私密配置中。
 totp_mode: "secret"
@@ -27,6 +31,9 @@ appointments: []
 # 真实任务结构示例。确认信息真实、获得访客授权后，只复制到私密配置，
 # 去掉每行开头的注释符并替换所有占位符。
 #
+# 同一个 appointments 条目表示“一条预约任务”。其 visitors 会按顺序逐人
+# 保存和提交：不是一次批量提交，也不会在后一个人失败时回滚前一个人。
+#
 # appointments:
 #   - yyrq: "YYYYMMDD"
 #     yyxm: "东南门"
@@ -37,3 +44,17 @@ appointments: []
 #       - name: "REPLACE_WITH_VISITOR_NAME"
 #         id: "REPLACE_WITH_VISITOR_DOCUMENT_ID"
 #         phone: "REPLACE_WITH_VISITOR_PHONE"
+#       - name: "REPLACE_WITH_SECOND_VISITOR_NAME"
+#         id: "REPLACE_WITH_SECOND_VISITOR_DOCUMENT_ID"
+#         phone: "REPLACE_WITH_SECOND_VISITOR_PHONE"
+#
+#   # 如需另一个日期、时间或校门，再新增一个顶层条目；它会独立登录和执行。
+#   - yyrq: "SECOND_YYYYMMDD"
+#     yyxm: "东侧门"
+#     yysj: "14:00"
+#     yysy: "REPLACE_WITH_SECOND_TRUTHFUL_REASON"
+#     mode: "燕园"
+#     visitors:
+#       - name: "REPLACE_WITH_ANOTHER_VISITOR_NAME"
+#         id: "REPLACE_WITH_ANOTHER_VISITOR_DOCUMENT_ID"
+#         phone: "REPLACE_WITH_ANOTHER_VISITOR_PHONE"
