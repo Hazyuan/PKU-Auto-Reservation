@@ -301,6 +301,11 @@ if __name__ == "__main__":
         default="config.yaml",
         help="指定配置文件路径 (默认: config.yaml)",
     )
+    parser.add_argument(
+        "--check-login",
+        action="store_true",
+        help="只验证登录链并立即退出，不安排或提交预约",
+    )
     args = parser.parse_args()
 
     # 加载配置
@@ -318,11 +323,16 @@ if __name__ == "__main__":
         # 验证配置文件
         validate_config(data)
 
-        # 测试学生的登录
-        if not test_logins(data):
-            console.print("[bold red]✗ 登录测试失败，请检查配置后重试[/bold red]")
-            logger.error("登录测试失败")
-            exit(1)
+        # 显式登录检查只执行一次，并在成功或失败后立即退出。
+        # 正常运行不再预登录，避免和真正执行预约时的登录重复。
+        if args.check_login:
+            if not test_logins(data):
+                console.print("[bold red]✗ 登录测试失败，请检查配置后重试[/bold red]")
+                logger.error("登录测试失败")
+                exit(1)
+            console.print("[bold green]✓ 登录检查通过；未安排或提交任何预约[/bold green]")
+            logger.info("登录检查通过，按 --check-login 要求退出")
+            exit(0)
 
         appointments = data["appointments"]
         student_config = {

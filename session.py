@@ -61,6 +61,17 @@ class Session(requests.Session):
         else:
             return str(time_value)
 
+    def _get_login_otp_code(self) -> str:
+        """Generate the IAAA mobile-token code for secret mode."""
+        if self._config.get("totp_mode") != "secret":
+            return ""
+
+        secret = str(self._config.get("totp_secret") or "").replace(" ", "").strip()
+        if not secret:
+            raise ValueError("totp_secret is required when totp_mode is 'secret'")
+
+        return pyotp.TOTP(secret).now()
+
     def get(self, url, *args, **kwargs):
         """重写 get 方法，验证状态码，转化为 json"""
         res = super().get(url, *args, **kwargs)
@@ -76,6 +87,10 @@ class Session(requests.Session):
 
     def login(self) -> bool:
         """登录门户，重定向出入校申请"""
+        # IAAA 的当前前端字段名为 otpCode。动态码必须在 POST 前即时生成，
+        # 避免把即将过期的验证码提前缓存。
+        otp_code = self._get_login_otp_code()
+
         # IAAA 登录
         json = self.post(
             "https://iaaa.pku.edu.cn/iaaa/oauthlogin.do",
@@ -86,7 +101,8 @@ class Session(requests.Session):
                 "redirUrl": "https://portal.pku.edu.cn/portal2017/ssoLogin.do",
                 "randCode": "",
                 "smsCode": "",
-                "optCode": "",
+                "otpCode": otp_code,
+                "remTrustChk": "false",
             },
         ).json()
         assert json["success"], json
@@ -249,6 +265,7 @@ class Session(requests.Session):
 
     def submit_request(self, appointment) -> bool:
         sqxxid = self.save_request(appointment)
+        student_id = self._config["username"]
 
         # 基于 secret 的 totp 获取
         if self._config["auto"] and self._config["totp_mode"] == "secret":
@@ -261,7 +278,6 @@ class Session(requests.Session):
 
             # 自动获取 2FA code
             if self._config["auto"]:
-                student_id = self._config["username"]
                 code_file = f"{student_id}.txt"
                 # 不断尝试获取学号特定的验证码文件内容，如果为空则等待 1s
                 code = ""
@@ -290,9 +306,11 @@ class Session(requests.Session):
             else:
                 code = input(f"Please input the 2FA code for {student_id}: ")
 
-        code = re.search(r"\d{6}", code).group()
-        code = int(code)
-        assert code, f"{'[Error]':<15}: Invalid 2FA code"
+        code_match = re.search(r"(?<!\d)(\d{6})(?!\d)", str(code))
+        if not code_match:
+            raise ValueError("Invalid 2FA code: expected exactly 6 digits")
+        # 保留字符串类型，避免以 0 开头的六位验证码丢失前导 0。
+        code = code_match.group(1)
 
         """
         GET:

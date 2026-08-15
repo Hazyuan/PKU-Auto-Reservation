@@ -124,6 +124,7 @@ celerybeat.pid
 
 # Environments
 .env
+.env.*
 .venv
 env/
 venv/
@@ -164,9 +165,19 @@ cython_debug/
 
 save.sh
 *.yaml
+*.yml
 !config-sample.yaml
 CustomAPI.py
 # 验证码文件 - 支持多学生（学号.txt格式）
 [0-9]*.txt
+*.har
+*.pem
+*.key
+*.p12
+credentials*.json
+secrets*.json
+*.db
+*.sqlite
+*.sqlite3
 unlock.sh
 lock.sh

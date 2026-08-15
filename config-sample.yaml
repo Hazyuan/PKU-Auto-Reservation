@@ -1,50 +1,39 @@
-# 学生信息配置
-username: 2110000000
-password: i_love_thu
-phone: 16666666666
-bark: SqZPSeVtTSUCdrcnjWETYQ # 可选
+# 安全配置模板
+#
+# 此文件只包含明显无效的占位符，可提交到 Git。
+# 请复制到仓库外的私密路径后再填写，不要把真实账号、密码、TOTP、
+# Bark key、手机号、证件号或访客信息写回本文件。
 
-# 全局配置
-# 是否全自动化：请参照 README，判断是否可以做到
-auto: true
-totp_mode: 'shortcut' # TOTP验证模式：可选 "shortcut"(通过短信转发来获取TOTP验证码) 或 "secret"(使用保存的密钥来获取TOTP验证码)，参见 README
-totp_secret: '' # 当 totp_mode 为 "secret" 时需要配置此项，参见 README
+# 学生信息
+username: "REPLACE_WITH_STUDENT_ID"
+password: "REPLACE_WITH_IAAA_PASSWORD"
+phone: "REPLACE_WITH_STUDENT_PHONE"
 
-# 预约配置列表
-appointments:
-    # 预约1：预约8月11日
-    - yyrq: 20250811 # 预约日期，务必按照这个格式填写
-      yyxm: 东南门 # 预约校门。【燕园：西南门 / 西侧门 / 东侧门 / 东南门 / 小东门 / 南门 / 万柳 / 畅春新园】【新燕园：东门 / 南门】【燕东新园：燕东新园南门 / 燕东新园西门 / 燕东新园西南门】
-      yysj: 10:00 # 预约时间
-      yysy: 游览 # 预约原因
-      mode: 燕园 # 预约模式，可选 燕园 / 新燕园 / 燕东新园
-      # 被预约人信息，数组，务必按照这个格式填写
-      visitors:
-          - name: 张三
-            id: 110101200001011111
-            phone: 11111111111
-          - name: 李四
-            id: 110101200002022222
-            phone: 12222222222
+# 可选；默认关闭第三方通知。不要把真实 Bark key 提交到仓库。
+bark: null
 
-    # 预约2：预约8月12日
-    - yyrq: 20250812
-      yyxm: 西南门
-      yysj: 14:00
-      yysy: 参观
-      mode: 燕园
-      visitors:
-          - name: 王五
-            id: 110101200003033333
-            phone: 13333333333
+# 安全默认值：关闭自动验证码流程。
+# 只有在理解 README 和 docs/AGENT_HANDOFF.md 的风险后才改为 true。
+auto: false
 
-    # 预约3：预约8月13日
-    - yyrq: 20250813
-      yyxm: 西侧门
-      yysj: 09:00
-      yysy: 办事
-      mode: 燕园
-      visitors:
-          - name: 赵六
-            id: 110101200004044444
-            phone: 14444444444
+# secret：本地计算手机令牌；shortcut：接收短信转发。
+# totp_secret 等同于手机令牌种子，必须只保存在私密配置中。
+totp_mode: "secret"
+totp_secret: ""
+
+# 安全默认值：不包含任何预约任务，因此直接运行本模板不会提交预约。
+appointments: []
+
+# 真实任务结构示例。确认信息真实、获得访客授权后，只复制到私密配置，
+# 去掉每行开头的注释符并替换所有占位符。
+#
+# appointments:
+#   - yyrq: "YYYYMMDD"
+#     yyxm: "东南门"
+#     yysj: "10:00"
+#     yysy: "REPLACE_WITH_TRUTHFUL_REASON"
+#     mode: "燕园"
+#     visitors:
+#       - name: "REPLACE_WITH_VISITOR_NAME"
+#         id: "REPLACE_WITH_VISITOR_DOCUMENT_ID"
+#         phone: "REPLACE_WITH_VISITOR_PHONE"

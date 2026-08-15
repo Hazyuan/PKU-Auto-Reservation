@@ -12,35 +12,71 @@
 -   ⏰ 自动定时提交申请，再无需上演速度与激情
 -   📢 Bark 通知，支持每个学生独立的通知配置
 
-## 🚀 简要上手教程
+## 🚀 安全上手教程
 
-1. 复制 `config-sample.yaml` 为 `config.yaml`，并根据新的格式填写其中的信息
-2. 安装依赖：`uv sync`
-3. 运行 `uv run main.py` （使用默认配置文件）
-4. 或者使用 `uv run main.py -f <config_path>` 指定特定的配置文件
+> [!CAUTION]
+> 普通运行不是冒烟测试：配置中的预约一旦开放，程序会调用真实保存、验证码和提交接口。目前没有 dry-run 或幂等保护，请勿连续运行。
+
+1. 安装锁定依赖并先跑纯离线测试：
+
+    ```bash
+    uv sync --locked
+    uv run --offline --locked python -m unittest discover -s tests -v
+    ```
+
+2. 把安全模板复制到仓库外，并限制文件权限：
+
+    ```bash
+    mkdir -p "$HOME/.config/pku-auto-reservation"
+    chmod 700 "$HOME/.config/pku-auto-reservation"
+    cp config-sample.yaml "$HOME/.config/pku-auto-reservation/config.yaml"
+    chmod 600 "$HOME/.config/pku-auto-reservation/config.yaml"
+    ```
+
+3. 只编辑私密副本。不要把真实学号、密码、TOTP secret、Bark key、手机号、证件号或访客信息写回仓库。
+
+4. 如确有需要，可在账号本人授权后只做一次登录检查：
+
+    ```bash
+    uv run --locked python main.py \
+      -f "$HOME/.config/pku-auto-reservation/config.yaml" \
+      --check-login
+    ```
+
+   该命令会真实联网并消耗当前手机令牌，但不会保存或提交预约。不要循环、并发或反复探测。
+
+5. 只有在逐项核对真实预约信息后，才运行正式任务：
+
+    ```bash
+    uv run --locked python main.py \
+      -f "$HOME/.config/pku-auto-reservation/config.yaml"
+    ```
 
 程序支持以下命令行参数：
 
 -   `-f <config_file>` 或 `--config <config_file>`：指定配置文件路径（默认：`config.yaml`）
+-   `--check-login`：只执行一次登录链检查并立即退出，不安排或提交预约
 
 示例：
 
 ```bash
-# 使用默认配置文件
-uv run main.py
+# 纯离线回归，不需要真实配置
+uv run --offline --locked python -m unittest discover -s tests -v
 
-# 指定特定配置文件
-uv run main.py -f student1.yaml
-uv run main.py --config student2.yaml
+# 单次真实登录检查（会联网，但不预约）
+uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml --check-login
+
+# 正式运行（会产生真实预约写操作）
+uv run --locked python main.py -f /ABSOLUTE/PRIVATE/config.yaml
 ```
 
-这使得你可以为不同学生创建单独的配置文件，并通过多个进程并行运行。
+这使得你可以为不同学生创建单独的私密配置文件。不要为同一账号或同一预约并行启动多个进程。
 
 ## ⚙️ 配置说明
 
 ### 配置文件结构
 
-示例参见 `config-sample.yaml`。
+示例参见 `config-sample.yaml`。该模板默认 `auto: false`、`appointments: []`，且不包含任何有效凭据；它故意不能直接完成真实预约。
 
 ### 字段说明
 
@@ -113,11 +149,9 @@ TOTP 密钥的加密方式核心是基于一个 `totp_secret` 密钥来结合时
 
 1. 打开北京大学 App，进入 `我的 - 手机令牌`，点击 `解绑`
 
-2. 解绑完毕后，用电脑打开 [我的门户](https://portal.pku.edu.cn/portal2017/#/setting)，点击 `绑定手机令牌App`，然后会出现一个二维码（如下所示），**别急着扫，先截图**，然后使用一些二维码解析工具提取链接内容，得到一个形如 `otpauth://totp/iaaa.pku.edu.cn:2110000000?secret=K42CH3M2GADU6W8T&issuer=iaaa.pku.edu.cn` 的链接
+2. 解绑完毕后，用电脑打开 [我的门户](https://portal.pku.edu.cn/portal2017/#/setting)，点击 `绑定手机令牌App`。二维码内容形如 `otpauth://totp/iaaa.pku.edu.cn:<STUDENT_ID>?secret=<BASE32_TOTP_SECRET>&issuer=iaaa.pku.edu.cn`。只使用可信的本地工具解析，不要把二维码截图上传到公开网站、Issue 或聊天记录。
 
-   ![totp](./README.assets/totp.png)
-
-3. 找到其中的 `secret` 参数，如上例中即为 `K42CH3M2GADU6W8T`，即为 TOTP 密钥，写入 `config.yaml` 中的 `totp_secret` 字段即可，同时，你需要设置 `totp_mode` 为 `secret`
+3. 将私密链接中的 `secret` 参数写入仓库外配置的 `totp_secret`，同时设置 `totp_mode: "secret"`。该值等同手机令牌种子，不得提交、截图或记录到日志。
 
 4. 使用诸如 FreeOTP / Google Authenticator / Microsoft Authenticator 等支持 TOTP 的应用来扫码绑定，绑定成功后，即可正常使用。此时你这些 App 中的令牌就和北京大学 App 中的令牌完全一致了。
 
@@ -127,12 +161,12 @@ TOTP 密钥的加密方式核心是基于一个 `totp_secret` 密钥来结合时
 
 #### 基本流程
 
-1.  本程序请求验证码时，会清空对应学生的验证码文件（如 `2110000000.txt`）
+1.  本程序请求验证码时，会清空对应学生的验证码文件（如 `<STUDENT_ID>.txt`）
 2.  手机收到短信后，自动发送 POST 请求到 HTTP 服务器（示例参见 `server.py`），示例请求体：
     ```json
     {
-        "content": "【北京大学】您的北京大学App验证码为：272473，请在2分钟内完成操作，否则验证码将失效。",
-        "id": "2110000000"
+        "content": "【北京大学】您的验证码为：<SIX_DIGIT_CODE>，请在有效期内完成操作。",
+        "id": "<STUDENT_ID>"
     }
     ```
 3.  HTTP 服务器解析学号并将验证码写入对应的文件
@@ -149,11 +183,7 @@ TOTP 密钥的加密方式核心是基于一个 `totp_secret` 密钥来结合时
 
 #### 示例自动化快捷指令
 
-<div align="center">
-    <img width="50%" src="./README.assets/step_1.jpg" alt="step1" />
-    <img width="50%" src="./README.assets/step_2.jpg" alt="step2" />
-    <img width="50%" src="./README.assets/step_3.jpg" alt="step3" />
-</div>
+为避免在截图中暴露学号、服务器地址或验证码，本仓库不再内嵌带真实值的快捷指令截图。请使用下面的文字步骤，并让请求正文只包含协议要求的最少字段。
 
 快捷指令各步骤搜索关键字：
 
@@ -164,7 +194,7 @@ TOTP 密钥的加密方式核心是基于一个 `totp_secret` 密钥来结合时
 
 #### HTTP 服务器
 
-参见 `server.py`，提供了完整的验证码处理功能。你可能需要修改其中的 Authorization 头信息鉴权（默认为 `123456`）。
+`server.py` 仅是开发示例，当前固定 Authorization 值、监听范围、文件名处理和验证码日志/响应均不适合不可信网络。不要直接部署或暴露公网；先按 [SECURITY.md](./SECURITY.md) 完成加固。
 
 对于 Nginx 服务器部署、SSL 证书自签与反向代理，超出了本仓库的范围，在此不再赘述。
 
@@ -206,15 +236,7 @@ if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
 ```
 
-快捷指令（注意此时因为没有 SSL 证书，协议是 HTTP 而不是 HTTPS）
-
-<div align="center">
-    <img width="50%" src="./README.assets/local_server_shortcut.jpg" alt="local_server_shortcut" />
-</div>
-
-#### 基于短信转发的自动获取验证码效果
-
-![effect](./README.assets/effect.jpg)
+快捷指令使用局域网 HTTP 时，验证码、学号和鉴权值会以明文经过网络。只在受信任网络中使用，优先使用加密隧道，并且不要通过截图分享真实请求内容。
 
 ## ✋ 半自动化输入验证码
 
@@ -225,19 +247,21 @@ if __name__ == "__main__":
 
 如果你配置了 Bark，那么程序会尝试在需要输入验证码时提前半分钟通知你准备输入（不足半分钟则立即通知）。
 
-## 📊 测试结果
+## 📊 离线验证与维护
 
-### 🌸 燕园
+无需真实配置即可复现认证修复：
 
-<div align="center">
-    <img width="50%" src="./README.assets/yan_yuan.jpg" alt="new_yan_yuan" />
-</div>
+```bash
+uv sync --locked
+uv run --offline --locked python -m unittest discover -s tests -v
+uv lock --check
+git diff --check
+```
 
-### 🌅 新燕园
+测试覆盖 `otpCode` 字段、secret/shortcut 登录分支、缺失 secret 的联网前失败、六位码前导零、半自动模式变量，以及配置模板的安全默认值。
 
-<div align="center">
-    <img width="50%" src="./README.assets/new_yan_yuan.jpg" alt="new_yan_yuan" />
-</div>
+- 另一位 Agent 的完整复现、安全联网分层、页面与接口映射：[docs/AGENT_HANDOFF.md](./docs/AGENT_HANDOFF.md)
+- 凭据、PII、日志与泄漏响应规则：[SECURITY.md](./SECURITY.md)
 
 ## ⚠️ 免责说明
 
