@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from session import ApiResponseError, Session
@@ -39,7 +40,11 @@ class LoginPayloadTests(unittest.TestCase):
         totp_cls.return_value.now.return_value = LEADING_ZERO_CODE
         client = Session(config=make_config())
 
-        with patch.object(
+        login_page = SimpleNamespace(status_code=200, url="https://iaaa.pku.edu.cn/iaaa/oauth.jsp")
+        public_key = FakeResponse({"success": True, "key": "offline-public-key", "version": "v1"})
+        with patch.object(client, "get", side_effect=[login_page, public_key]), patch(
+            "session.subprocess.run", return_value=SimpleNamespace(stdout=b"ciphertext")
+        ) as encrypt, patch.object(
             client,
             "post",
             return_value=FakeResponse(
@@ -51,6 +56,9 @@ class LoginPayloadTests(unittest.TestCase):
 
         payload = post.call_args.kwargs["data"]
         self.assertEqual(payload["otpCode"], LEADING_ZERO_CODE)
+        self.assertEqual(payload["password"], "Y2lwaGVydGV4dA==")
+        self.assertEqual(payload["keyVersion"], "v1")
+        self.assertEqual(encrypt.call_args.kwargs["input"], b"redacted")
         self.assertNotIn("optCode", payload)
         totp_cls.return_value.now.assert_called_once_with()
 
@@ -59,6 +67,8 @@ class LoginPayloadTests(unittest.TestCase):
         client = Session(config=make_config(totp_mode="shortcut", totp_secret=""))
 
         with patch.object(
+            client, "_prepare_iaaa_login", return_value=("ciphertext", "v1", "https://iaaa.pku.edu.cn/")
+        ), patch.object(
             client,
             "post",
             return_value=FakeResponse(
@@ -73,9 +83,11 @@ class LoginPayloadTests(unittest.TestCase):
         self.assertNotIn("optCode", payload)
         totp_cls.assert_not_called()
 
-    def test_secret_mode_requires_secret_before_network(self):
+    def test_secret_mode_requires_secret_before_authentication_post(self):
         client = Session(config=make_config(totp_secret=""))
-        with patch.object(client, "post") as post:
+        with patch.object(
+            client, "_prepare_iaaa_login", return_value=("ciphertext", "v1", "https://iaaa.pku.edu.cn/")
+        ), patch.object(client, "post") as post:
             with self.assertRaisesRegex(ValueError, "totp_secret is required"):
                 client.login()
         post.assert_not_called()

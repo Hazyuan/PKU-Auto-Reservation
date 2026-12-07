@@ -7,8 +7,12 @@
 # @Software:   Visual Studio Code
 
 
+import base64
 import random
 import re
+import subprocess
+import tempfile
+import textwrap
 import time
 from functools import wraps
 from urllib import parse
@@ -46,6 +50,8 @@ def _require_success(payload, operation: str):
 
 class Session(requests.Session):
     DEFAULT_TIMEOUT_SECONDS = 30
+    IAAA_URL = "https://iaaa.pku.edu.cn"
+    PORTAL_CALLBACK = "https://portal.pku.edu.cn/portal2017/ssoLogin.do"
 
     def __init__(self, config, notifier=None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -116,20 +122,65 @@ class Session(requests.Session):
 
         return res
 
+    def _prepare_iaaa_login(self):
+        page = self.get(
+            f"{self.IAAA_URL}/iaaa/oauth.jsp",
+            params={"appID": "portal2017", "redirectUrl": self.PORTAL_CALLBACK},
+            allow_redirects=False,
+        )
+        if page.status_code != 200:
+            raise ApiResponseError("IAAA login page unavailable")
+        payload = self.get(
+            f"{self.IAAA_URL}/iaaa/getPublicKey.do",
+            headers={"Referer": page.url},
+            allow_redirects=False,
+        ).json()
+        _require_success(payload, "IAAA public key")
+        key, version = payload.get("key"), payload.get("version")
+        if not isinstance(key, str) or not key.strip() or version is None:
+            raise ApiResponseError("IAAA public key or version is missing")
+        key = key.strip()
+        if not key.startswith("-----BEGIN "):
+            body = "\n".join(textwrap.wrap("".join(key.split()), 64))
+            key = f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n"
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="ascii") as public_key:
+                public_key.write(key)
+                public_key.flush()
+                result = subprocess.run(
+                    ["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey",
+                     public_key.name, "-pkeyopt", "rsa_padding_mode:pkcs1"],
+                    input=self._config["password"].encode("utf-8"),
+                    capture_output=True,
+                    check=True,
+                    timeout=10,
+                )
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            raise ApiResponseError("IAAA password encryption failed; check OpenSSL") from None
+        return base64.b64encode(result.stdout).decode("ascii"), version, page.url
+
     def login(self) -> bool:
         """登录门户，重定向出入校申请"""
+        encrypted_password, key_version, login_page = self._prepare_iaaa_login()
         # IAAA 的当前前端字段名为 otpCode。动态码必须在 POST 前即时生成，
         # 避免把即将过期的验证码提前缓存。
         otp_code = self._get_login_otp_code()
 
         # IAAA 登录
         response_data = self.post(
-            "https://iaaa.pku.edu.cn/iaaa/oauthlogin.do",
+            f"{self.IAAA_URL}/iaaa/oauthlogin.do",
+            headers={
+                "Origin": self.IAAA_URL,
+                "Referer": login_page,
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            allow_redirects=False,
             data={
                 "userName": self._config["username"],
                 "appid": "portal2017",
-                "password": self._config["password"],
-                "redirUrl": "https://portal.pku.edu.cn/portal2017/ssoLogin.do",
+                "password": encrypted_password,
+                "keyVersion": key_version,
+                "redirUrl": self.PORTAL_CALLBACK,
                 "randCode": "",
                 "smsCode": "",
                 "otpCode": otp_code,
